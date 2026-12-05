@@ -104,7 +104,8 @@ if video:
 
                 result = subprocess.run(
                     [
-                        "ffmpeg", "-y",
+                        
+                         FFMPEG_PATH, "-y",
                         "-ss", str(start),
                         "-i", input_path,
                         "-t", str(clip_length),
