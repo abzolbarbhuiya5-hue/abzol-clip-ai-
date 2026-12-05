@@ -15,7 +15,7 @@ st.set_page_config(
 FFMPEG_PATH = imageio_ffmpeg.get_ffmpeg_exe()
 
 st.title("🎬 ABZOL CLIP AI")
-st.caption("Long Video to Multiple Shorts Creator")
+st.caption("Automatic Long Video to Multiple Shorts")
 
 st.divider()
 
@@ -26,36 +26,66 @@ video = st.file_uploader(
     type=["mp4", "mov", "avi", "mkv"]
 )
 
-st.header("⚙️ Shorts Settings")
-
-max_clips = st.slider(
-    "Maximum Shorts",
-    1, 20, 10
-)
-
-clip_duration = st.slider(
-    "Maximum Clip Duration (seconds)",
-    1, 178, 30
-)
-
-mute_audio = st.checkbox(
-    "🔇 Remove all original audio",
-    value=False
-)
-
 if video:
 
-    st.progress(1.0, text="Upload completed: 100%")
-
+    st.progress(100, text="Upload completed: 100%")
     st.success("✅ Video uploaded successfully!")
 
     file_size = len(video.getvalue()) / (1024 * 1024)
-
     st.write(f"📦 Video Size: {file_size:.2f} MB")
 
     st.video(video)
 
-    if st.button("🔍 Find Moments & Create Shorts"):
+    st.divider()
+    st.header("⚙️ Shorts Settings")
+
+    clip_mode = "Auto"
+    count_mode = "Auto"
+    custom_duration = 30
+    custom_count = 5
+
+    with st.expander("Advanced Settings (Optional)"):
+
+        clip_mode = st.selectbox(
+            "Maximum Clip Duration",
+            ["Auto", "Custom"]
+        )
+
+        if clip_mode == "Custom":
+            custom_duration = st.slider(
+                "Select Clip Duration (seconds)",
+                1, 178, 30
+            )
+
+        count_mode = st.selectbox(
+            "Number of Shorts",
+            ["Auto", "Custom"]
+        )
+
+        if count_mode == "Custom":
+            custom_count = st.slider(
+                "Maximum Shorts",
+                1, 20, 5
+            )
+
+    st.subheader("🔊 Audio Settings")
+
+    mute_audio = st.checkbox(
+        "🔇 Remove all original audio",
+        value=False
+    )
+
+    st.checkbox(
+        "🎵 Remove background music only (Coming Soon)",
+        value=False,
+        disabled=True
+    )
+
+    st.caption(
+        "Background music separation will be added in a future update."
+    )
+
+    if st.button("🚀 Find Best Moments & Create Shorts"):
 
         with tempfile.TemporaryDirectory() as folder:
 
@@ -65,7 +95,7 @@ if video:
             with open(input_path, "wb") as f:
                 f.write(video.getbuffer())
 
-            st.info("Analyzing video... Please wait.")
+            st.info("🔍 Reading video information...")
 
             cap = cv2.VideoCapture(input_path)
 
@@ -80,19 +110,21 @@ if video:
                 st.stop()
 
             st.write(
-                f"Video duration: {duration / 60:.2f} minutes"
+                f"🎞️ Video Duration: {duration / 60:.2f} minutes"
             )
 
-            # Sample frames every 2 seconds
+            st.info("🔍 Analyzing video scenes...")
+
             cap = cv2.VideoCapture(input_path)
 
             moments = []
             previous = None
             current_time = 0
-            sample_number = 0
 
-            progress = st.progress(0)
-            status = st.empty()
+            progress = st.progress(
+                0,
+                text="Video Analysis: 0%"
+            )
 
             while current_time < duration:
 
@@ -116,37 +148,47 @@ if video:
                 if previous is not None:
 
                     difference = cv2.absdiff(
-                        gray, previous
+                        gray,
+                        previous
                     ).mean()
 
                     if difference > 25:
                         moments.append(current_time)
 
                 previous = gray
-
-                sample_number += 1
                 current_time += 2
 
+                percent = min(
+                    100,
+                    int(current_time / duration * 100)
+                )
+
                 progress.progress(
-                    min(current_time / duration, 1.0)
+                    percent,
+                    text=f"Video Analysis: {percent}%"
                 )
 
             cap.release()
 
-            status.success("Video analysis completed!")
+            st.success("✅ Video analysis completed!")
 
-            # Select separated moments
             selected = []
 
             for moment in moments:
 
-                if not selected or moment - selected[-1] >= 10:
+                if (
+                    not selected
+                    or moment - selected[-1] >= 10
+                ):
                     selected.append(moment)
 
             if not selected:
                 selected = [0]
 
-            selected = selected[:max_clips]
+            if count_mode == "Custom":
+                selected = selected[:custom_count]
+            else:
+                selected = selected[:10]
 
             st.subheader("🎯 Generated Shorts")
 
@@ -154,8 +196,18 @@ if video:
 
             for index, start in enumerate(selected):
 
+                if clip_mode == "Custom":
+                    length = custom_duration
+
+                else:
+                    if index + 1 < len(selected):
+                        gap = selected[index + 1] - start
+                        length = max(20, min(178, gap))
+                    else:
+                        length = 30
+
                 length = min(
-                    clip_duration,
+                    length,
                     duration - start
                 )
 
@@ -183,6 +235,7 @@ if video:
 
                 if mute_audio:
                     command += ["-an"]
+
                 else:
                     command += [
                         "-c:a", "aac",
@@ -203,13 +256,13 @@ if video:
                 if (
                     result.returncode == 0
                     and os.path.exists(output_path)
+                    and os.path.getsize(output_path) > 0
                 ):
 
                     generated += 1
 
-                    st.markdown(
-                        f"### 🎬 Clip {generated}"
-                    )
+                    st.divider()
+                    st.subheader(f"🎬 Clip {generated}")
 
                     st.write(
                         f"Start: {start:.1f} seconds"
@@ -222,6 +275,7 @@ if video:
                     st.video(output_path)
 
                     with open(output_path, "rb") as f:
+
                         st.download_button(
                             f"⬇️ Download Clip {generated}",
                             f.read(),
@@ -236,20 +290,25 @@ if video:
                     )
 
             if generated:
+
                 st.success(
-                    f"{generated} Shorts created successfully!"
+                    f"✅ {generated} Shorts created!"
                 )
+
             else:
-                st.warning("No Shorts could be created.")
+                st.warning(
+                    "No Shorts could be created."
+                )
 
             st.caption(
-                "Current version uses visual scene-change detection. "
-                "It does not yet identify true viral moments using AI."
+                "This version detects visual scene changes. "
+                "It does not yet understand dialogue or identify true viral moments."
             )
 
 else:
+
     st.info("Upload a video to get started.")
 
 st.divider()
-st.caption("ABZOL CLIP AI | Version 0.3")
+st.caption("ABZOL CLIP AI | Version 0.5")
             
