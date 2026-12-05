@@ -4,6 +4,7 @@ import cv2
 import os
 import tempfile
 import subprocess
+import imageio_ffmpeg
 
 st.set_page_config(
     page_title="ABZOL CLIP AI",
@@ -11,140 +12,237 @@ st.set_page_config(
     layout="wide"
 )
 
+FFMPEG_PATH = imageio_ffmpeg.get_ffmpeg_exe()
+
 st.title("🎬 ABZOL CLIP AI")
-st.caption("Long Video to Multiple Shorts")
+st.caption("Long Video to Multiple Shorts Creator")
 
 st.divider()
 
+st.header("📁 Upload Your Video")
+
 video = st.file_uploader(
-    "Upload your video",
+    "Choose your video",
     type=["mp4", "mov", "avi", "mkv"]
 )
 
+st.header("⚙️ Shorts Settings")
+
+max_clips = st.slider(
+    "Maximum Shorts",
+    1, 20, 10
+)
+
+clip_duration = st.slider(
+    "Maximum Clip Duration (seconds)",
+    1, 178, 30
+)
+
+mute_audio = st.checkbox(
+    "🔇 Remove all original audio",
+    value=False
+)
+
 if video:
-    st.success("Video uploaded!")
+
+    st.success("Video uploaded successfully!")
     st.video(video)
 
-    if st.button("🔍 Find Best Moments & Create Shorts"):
+    if st.button("🔍 Find Moments & Create Shorts"):
 
         with tempfile.TemporaryDirectory() as folder:
-            input_path = os.path.join(folder, "input.mp4")
+
+            extension = os.path.splitext(video.name)[1] or ".mp4"
+            input_path = os.path.join(folder, "input" + extension)
 
             with open(input_path, "wb") as f:
                 f.write(video.getbuffer())
 
+            st.info("Analyzing video... Please wait.")
+
             cap = cv2.VideoCapture(input_path)
+
             fps = cap.get(cv2.CAP_PROP_FPS) or 25
             total_frames = cap.get(cv2.CAP_PROP_FRAME_COUNT)
             duration = total_frames / fps if fps else 0
 
-            st.write(f"Video duration: {duration:.1f} seconds")
+            cap.release()
+
+            if duration < 1:
+                st.error("Video could not be read.")
+                st.stop()
+
+            st.write(
+                f"Video duration: {duration / 60:.2f} minutes"
+            )
+
+            # Sample frames every 2 seconds
+            cap = cv2.VideoCapture(input_path)
 
             moments = []
             previous = None
-            frame_no = 0
+            current_time = 0
+            sample_number = 0
 
             progress = st.progress(0)
             status = st.empty()
 
-            while True:
+            while current_time < duration:
+
+                cap.set(
+                    cv2.CAP_PROP_POS_MSEC,
+                    current_time * 1000
+                )
+
                 ret, frame = cap.read()
+
                 if not ret:
                     break
 
-                if frame_no % 30 == 0:
-                    small = cv2.resize(frame, (64, 64))
-                    gray = cv2.cvtColor(
-                        small, cv2.COLOR_BGR2GRAY
-                    )
+                small = cv2.resize(frame, (64, 64))
 
-                    if previous is not None:
-                        difference = cv2.absdiff(
-                            gray, previous
-                        ).mean()
+                gray = cv2.cvtColor(
+                    small,
+                    cv2.COLOR_BGR2GRAY
+                )
 
-                        if difference > 25:
-                            timestamp = frame_no / fps
-                            moments.append(timestamp)
+                if previous is not None:
 
-                    previous = gray
+                    difference = cv2.absdiff(
+                        gray, previous
+                    ).mean()
 
-                frame_no += 1
+                    if difference > 25:
+                        moments.append(current_time)
 
-                if total_frames:
-                    progress.progress(
-                        min(frame_no / total_frames, 1.0)
-                    )
+                previous = gray
+
+                sample_number += 1
+                current_time += 2
+
+                progress.progress(
+                    min(current_time / duration, 1.0)
+                )
 
             cap.release()
-            status.success("Video analysis finished!")
 
-            # Keep moments separated
+            status.success("Video analysis completed!")
+
+            # Select separated moments
             selected = []
+
             for moment in moments:
-                if not selected or moment - selected[-1] > 15:
+
+                if not selected or moment - selected[-1] >= 10:
                     selected.append(moment)
 
             if not selected:
                 selected = [0]
 
+            selected = selected[:max_clips]
+
             st.subheader("🎯 Generated Shorts")
 
-            count = 0
+            generated = 0
 
-            for start in selected[:10]:
-                clip_length = min(30, duration - start)
+            for index, start in enumerate(selected):
 
-                if clip_length < 1:
+                length = min(
+                    clip_duration,
+                    duration - start
+                )
+
+                if length < 1:
                     continue
 
                 output_path = os.path.join(
-                    folder, f"short_{count+1}.mp4"
+                    folder,
+                    f"ABZOL_Short_{index + 1}.mp4"
                 )
+
+                command = [
+                    FFMPEG_PATH,
+                    "-y",
+                    "-ss", str(start),
+                    "-i", input_path,
+                    "-t", str(length),
+                    "-vf",
+                    "scale=720:1280:force_original_aspect_ratio=decrease,"
+                    "pad=720:1280:(ow-iw)/2:(oh-ih)/2",
+                    "-c:v", "libx264",
+                    "-preset", "ultrafast",
+                    "-pix_fmt", "yuv420p"
+                ]
+
+                if mute_audio:
+                    command += ["-an"]
+                else:
+                    command += [
+                        "-c:a", "aac",
+                        "-b:a", "128k"
+                    ]
+
+                command += [
+                    "-movflags", "+faststart",
+                    output_path
+                ]
 
                 result = subprocess.run(
-                    [
-                        
-                         FFMPEG_PATH, "-y",
-                        "-ss", str(start),
-                        "-i", input_path,
-                        "-t", str(clip_length),
-                        "-vf",
-                        "scale=720:1280:force_original_aspect_ratio=decrease,"
-                        "pad=720:1280:(ow-iw)/2:(oh-ih)/2",
-                        "-c:v", "libx264",
-                        "-preset", "ultrafast",
-                        "-c:a", "aac",
-                        "-movflags", "+faststart",
-                        output_path
-                    ],
-                    capture_output=True
+                    command,
+                    capture_output=True,
+                    text=True
                 )
 
-                if result.returncode == 0 and os.path.exists(output_path):
-                    count += 1
-                    st.write(f"Clip {count} — {start:.1f}s")
+                if (
+                    result.returncode == 0
+                    and os.path.exists(output_path)
+                ):
+
+                    generated += 1
+
+                    st.markdown(
+                        f"### 🎬 Clip {generated}"
+                    )
+
+                    st.write(
+                        f"Start: {start:.1f} seconds"
+                    )
+
+                    st.write(
+                        f"Duration: {length:.1f} seconds"
+                    )
+
                     st.video(output_path)
 
                     with open(output_path, "rb") as f:
                         st.download_button(
-                            f"⬇️ Download Clip {count}",
+                            f"⬇️ Download Clip {generated}",
                             f.read(),
-                            file_name=f"ABZOL_Short_{count}.mp4",
-                            mime="video/mp4"
+                            file_name=f"ABZOL_Short_{generated}.mp4",
+                            mime="video/mp4",
+                            key=f"download_{generated}"
                         )
 
-            if count == 0:
-                st.warning("No clips could be created.")
+                else:
+                    st.warning(
+                        f"Clip {index + 1} could not be created."
+                    )
+
+            if generated:
+                st.success(
+                    f"{generated} Shorts created successfully!"
+                )
+            else:
+                st.warning("No Shorts could be created.")
 
             st.caption(
-                "This version detects visual scene changes. "
-                "It does not yet understand dialogue or rank true viral moments."
+                "Current version uses visual scene-change detection. "
+                "It does not yet identify true viral moments using AI."
             )
 
 else:
     st.info("Upload a video to get started.")
 
 st.divider()
-st.caption("ABZOL CLIP AI | Version 0.2")
-                
+st.caption("ABZOL CLIP AI | Version 0.3")
+            
