@@ -25,7 +25,18 @@ video = st.file_uploader(
     "Choose your video",
     type=["mp4", "mov", "avi", "mkv"]
 )
+st.subheader("🔗 Paste Video URL")
 
+video_url = st.text_input(
+    "Enter Video Link",
+    placeholder="Paste YouTube / Facebook / Douyin / RedNote URL"
+)
+
+if st.button("Fetch Video"):
+    if video_url.strip():
+        st.info("Checking video URL...")
+    else:
+        st.warning("Please paste a video URL.")
 if video:
 
     st.progress(100, text="Upload completed: 100%")
