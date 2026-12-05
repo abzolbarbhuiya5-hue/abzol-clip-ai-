@@ -45,7 +45,14 @@ mute_audio = st.checkbox(
 
 if video:
 
-    st.success("Video uploaded successfully!")
+    st.progress(1.0, text="Upload completed: 100%")
+
+    st.success("✅ Video uploaded successfully!")
+
+    file_size = len(video.getvalue()) / (1024 * 1024)
+
+    st.write(f"📦 Video Size: {file_size:.2f} MB")
+
     st.video(video)
 
     if st.button("🔍 Find Moments & Create Shorts"):
