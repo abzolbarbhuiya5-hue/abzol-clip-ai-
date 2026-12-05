@@ -7,6 +7,8 @@ import subprocess
 import imageio_ffmpeg
 import requests
 from urllib.parse import urlparse
+from faster_whisper import WhisperModel
+from deep_translator import GoogleTranslator
 
 st.set_page_config(
     page_title="ABZOL CLIP AI",
@@ -18,388 +20,566 @@ FFMPEG_PATH = imageio_ffmpeg.get_ffmpeg_exe()
 MAX_SIZE = 500 * 1024 * 1024
 
 st.title("🎬 ABZOL CLIP AI")
-st.caption("Upload or Direct Video URL to Shorts")
-
+st.caption("Video Shorts Creator | Voice to Text | Translator")
 st.divider()
 
-st.header("📁 Upload Video")
 
-video = st.file_uploader(
-    "Choose your video",
-    type=["mp4", "mov", "avi", "mkv"]
-)
+def download_media(url, folder, allowed_kinds):
+    parsed = urlparse(url.strip())
 
-st.divider()
-st.header("🔗 Paste Video URL")
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("Invalid URL.")
 
-video_url = st.text_input(
-    "Enter Direct Video URL",
-    placeholder="Paste direct MP4 video URL here"
-)
+    with requests.get(
+        url.strip(),
+        stream=True,
+        timeout=(10, 30),
+        headers={"User-Agent": "Mozilla/5.0"}
+    ) as response:
 
-st.caption(
-    "Direct public video-file links are supported. "
-    "Social media page links may not work."
-)
+        response.raise_for_status()
 
-st.divider()
+        content_type = response.headers.get(
+            "Content-Type", ""
+        ).split(";")[0].lower()
 
-st.header("⚙️ Shorts Settings")
+        ext = os.path.splitext(parsed.path)[1].lower()
 
-with st.expander("Advanced Settings (Optional)"):
+        video_ext = [".mp4", ".mov", ".avi", ".mkv"]
+        audio_ext = [".mp3", ".wav", ".m4a"]
 
-    clip_mode = st.selectbox(
-        "Clip Duration",
-        ["Auto", "Custom"]
-    )
+        is_video = content_type.startswith("video/") or ext in video_ext
+        is_audio = content_type.startswith("audio/") or ext in audio_ext
 
-    custom_duration = 30
+        if "application/octet-stream" in content_type:
+            is_video = ext in video_ext
+            is_audio = ext in audio_ext
 
-    if clip_mode == "Custom":
-        custom_duration = st.slider(
-            "Duration (seconds)",
-            1, 178, 30
+        if not (
+            ("video" in allowed_kinds and is_video)
+            or ("audio" in allowed_kinds and is_audio)
+        ):
+            raise ValueError(
+                "This is not a supported direct media URL. "
+                "Upload the authorized video or audio file instead."
+            )
+
+        if not ext:
+            ext = ".mp4" if is_video else ".mp3"
+
+        output_path = os.path.join(folder, "downloaded" + ext)
+
+        content_length = int(
+            response.headers.get("Content-Length", 0)
         )
 
-    count_mode = st.selectbox(
-        "Number of Shorts",
-        ["Auto", "Custom"]
-    )
+        if content_length > MAX_SIZE:
+            raise ValueError("File exceeds 500 MB limit.")
 
-    custom_count = 5
-
-    if count_mode == "Custom":
-        custom_count = st.slider(
-            "Maximum Shorts",
-            1, 20, 5
-        )
-
-mute_audio = st.checkbox("🔇 Remove all original audio")
-
-st.divider()
-
-if st.button("🔍 Check URL and Create Shorts"):
-
-    if not video and not video_url.strip():
-        st.error("Please upload a video or paste a URL.")
-        st.stop()
-
-    with tempfile.TemporaryDirectory() as folder:
-
-        input_path = os.path.join(folder, "input.mp4")
-
-        if video:
-
-            with open(input_path, "wb") as f:
-                f.write(video.getbuffer())
-
-            st.success("✅ Uploaded video selected!")
-
-        else:
-
-            try:
-                parsed = urlparse(video_url.strip())
-
-                if parsed.scheme not in ["http", "https"] or not parsed.hostname:
-                    st.error("❌ Invalid video URL.")
-                    st.stop()
-
-                with st.spinner("Checking video access..."):
-
-                    response = requests.get(
-                        video_url.strip(),
-                        stream=True,
-                        timeout=(10, 30),
-                        headers={
-                            "User-Agent": "Mozilla/5.0"
-                        }
-                    )
-
-                    if response.status_code != 200:
-                        st.error(
-                            f"❌ Video access failed: HTTP {response.status_code}"
-                        )
-                        st.stop()
-
-                    content_type = response.headers.get(
-                        "Content-Type", ""
-                    ).lower()
-
-                    content_length = int(
-                        response.headers.get("Content-Length", 0)
-                    )
-
-                    allowed_types = [
-                        "video/mp4",
-                        "video/quicktime",
-                        "video/x-msvideo",
-                        "video/x-matroska"
-                    ]
-
-                    path = parsed.path.lower()
-
-                    allowed_extensions = (
-                        ".mp4", ".mov", ".avi", ".mkv"
-                    )
-
-                    is_video = (
-                        content_type.startswith("video/")
-                        or content_type in allowed_types
-                        or path.endswith(allowed_extensions)
-                    )
-
-                    if not is_video:
-                        st.error(
-                            "❌ This URL is not a direct video file. "
-                            "Website page links are not supported."
-                        )
-                        st.stop()
-
-                    if content_length > MAX_SIZE:
-                        st.error("❌ Video is larger than 500 MB.")
-                        st.stop()
-
-                    progress = st.progress(0)
-                    downloaded = 0
-
-                    with open(input_path, "wb") as f:
-
-                        for chunk in response.iter_content(
-                            chunk_size=1024 * 1024
-                        ):
-
-                            if not chunk:
-                                continue
-
-                            downloaded += len(chunk)
-
-                            if downloaded > MAX_SIZE:
-                                st.error(
-                                    "❌ Video exceeds 500 MB limit."
-                                )
-                                st.stop()
-
-                            f.write(chunk)
-
-                            if content_length > 0:
-                                percent = min(
-                                    100,
-                                    int(downloaded / content_length * 100)
-                                )
-
-                                progress.progress(
-                                    percent,
-                                    text=f"Downloading Video: {percent}%"
-                                )
-
-                    response.close()
-
-                if os.path.getsize(input_path) == 0:
-                    st.error("❌ Empty video file.")
-                    st.stop()
-
-                st.success("✅ Video URL accessed and file received!")
-
-            except requests.exceptions.Timeout:
-                st.error("❌ Video URL request timed out.")
-                st.stop()
-
-            except requests.exceptions.RequestException as e:
-                st.error(f"❌ Video access error: {e}")
-                st.stop()
-
-            except Exception as e:
-                st.error(f"❌ Error: {e}")
-                st.stop()
-
-        st.subheader("🎥 Video Preview")
-        st.video(input_path)
-
-        cap = cv2.VideoCapture(input_path)
-
-        fps = cap.get(cv2.CAP_PROP_FPS) or 25
-        total_frames = cap.get(cv2.CAP_PROP_FRAME_COUNT)
-        duration = total_frames / fps if fps else 0
-
-        cap.release()
-
-        if duration < 1:
-            st.error("Video could not be read.")
-            st.stop()
-
-        st.write(
-            f"Video Duration: {duration / 60:.2f} minutes"
-        )
-
-        st.info("🔍 Analyzing video scenes...")
-
-        cap = cv2.VideoCapture(input_path)
-
-        moments = []
-        previous = None
-        current_time = 0
-
+        downloaded = 0
         progress = st.progress(0)
 
-        while current_time < duration:
+        with open(output_path, "wb") as f:
+            for chunk in response.iter_content(1024 * 1024):
+                if not chunk:
+                    continue
 
-            cap.set(
-                cv2.CAP_PROP_POS_MSEC,
-                current_time * 1000
-            )
+                downloaded += len(chunk)
 
-            ret, frame = cap.read()
+                if downloaded > MAX_SIZE:
+                    raise ValueError("File exceeds 500 MB limit.")
 
-            if not ret:
-                break
+                f.write(chunk)
 
-            small = cv2.resize(frame, (64, 64))
-            gray = cv2.cvtColor(
-                small, cv2.COLOR_BGR2GRAY
-            )
-
-            if previous is not None:
-
-                difference = cv2.absdiff(
-                    gray, previous
-                ).mean()
-
-                if difference > 25:
-                    moments.append(current_time)
-
-            previous = gray
-            current_time += 2
-
-            percent = min(
-                100,
-                int(current_time / duration * 100)
-            )
-
-            progress.progress(
-                percent,
-                text=f"Analysis: {percent}%"
-            )
-
-        cap.release()
-
-        selected = []
-
-        for moment in moments:
-            if not selected or moment - selected[-1] >= 10:
-                selected.append(moment)
-
-        if not selected:
-            selected = [0]
-
-        if count_mode == "Custom":
-            selected = selected[:custom_count]
-        else:
-            selected = selected[:10]
-
-        st.subheader("🎯 Generated Shorts")
-
-        generated = 0
-
-        for index, start in enumerate(selected):
-
-            if clip_mode == "Custom":
-                length = custom_duration
-
-            elif index + 1 < len(selected):
-                gap = selected[index + 1] - start
-                length = max(20, min(178, gap))
-
-            else:
-                length = 30
-
-            length = min(length, duration - start)
-
-            if length < 1:
-                continue
-
-            output_path = os.path.join(
-                folder,
-                f"ABZOL_Short_{index + 1}.mp4"
-            )
-
-            command = [
-                FFMPEG_PATH,
-                "-y",
-                "-ss", str(start),
-                "-i", input_path,
-                "-t", str(length),
-                "-vf",
-                "scale=720:1280:force_original_aspect_ratio=decrease,"
-                "pad=720:1280:(ow-iw)/2:(oh-ih)/2",
-                "-c:v", "libx264",
-                "-preset", "ultrafast",
-                "-pix_fmt", "yuv420p"
-            ]
-
-            if mute_audio:
-                command += ["-an"]
-            else:
-                command += [
-                    "-c:a", "aac",
-                    "-b:a", "128k"
-                ]
-
-            command += [
-                "-movflags", "+faststart",
-                output_path
-            ]
-
-            result = subprocess.run(
-                command,
-                capture_output=True,
-                text=True
-            )
-
-            if (
-                result.returncode == 0
-                and os.path.exists(output_path)
-                and os.path.getsize(output_path) > 0
-            ):
-
-                generated += 1
-
-                st.divider()
-                st.subheader(f"🎬 Clip {generated}")
-
-                st.write(f"Start: {start:.1f} seconds")
-                st.write(f"Duration: {length:.1f} seconds")
-
-                st.video(output_path)
-
-                with open(output_path, "rb") as f:
-
-                    st.download_button(
-                        f"⬇️ Download Clip {generated}",
-                        f.read(),
-                        file_name=f"ABZOL_Short_{generated}.mp4",
-                        mime="video/mp4",
-                        key=f"download_{generated}"
+                if content_length:
+                    progress.progress(
+                        min(100, int(downloaded / content_length * 100))
                     )
 
-            else:
-                st.warning(
-                    f"Clip {index + 1} could not be created."
-                )
+        progress.empty()
 
-        if generated:
-            st.success(
-                f"✅ {generated} Shorts created!"
-            )
-        else:
-            st.warning("No Shorts could be created.")
+        if os.path.getsize(output_path) == 0:
+            raise ValueError("Empty media file.")
 
-        st.caption(
-            "Scene-change detection only. "
-            "AI dialogue and viral-moment detection are not included yet."
-        )
+        return output_path
 
-else:
-    st.info("Upload a video or paste a direct video URL.")
+
+def translate_text(text, target):
+    translator = GoogleTranslator(source="auto", target=target)
+    chunks = []
+
+    while text:
+        if len(text) <= 4000:
+            chunks.append(text)
+            break
+
+        split_at = text.rfind(" ", 0, 4000)
+        if split_at <= 0:
+            split_at = 4000
+
+        chunks.append(text[:split_at])
+        text = text[split_at:].strip()
+
+    results = [translator.translate(part) for part in chunks]
+    return "\n".join(results)
+
+
+# MAIN MENU
+
+app_mode = st.radio(
+    "Choose Your Tool",
+    [
+        "🎬 Video to Shorts",
+        "🎙️ Voice to Text & Translation"
+    ],
+    horizontal=True
+)
 
 st.divider()
-st.caption("ABZOL CLIP AI | Version 0.6")
+
+
+# =========================================
+# VIDEO TO SHORTS
+# =========================================
+
+if app_mode == "🎬 Video to Shorts":
+
+    st.header("🎬 Video to Shorts Creator")
+
+    video = st.file_uploader(
+        "Upload Your Video",
+        type=["mp4", "mov", "avi", "mkv"],
+        key="shorts_upload"
+    )
+
+    video_url = st.text_input(
+        "Or Paste Direct Video URL",
+        placeholder="Paste direct MP4 video URL",
+        key="shorts_url"
+    )
+
+    st.caption(
+        "Direct accessible video files are supported. "
+        "Ordinary YouTube, Facebook and RedNote page links are not supported."
+    )
+
+    st.divider()
+    st.subheader("⚙️ Shorts Settings")
+
+    with st.expander("Advanced Settings"):
+
+        clip_mode = st.selectbox(
+            "Clip Duration",
+            ["Auto", "Custom"]
+        )
+
+        custom_duration = 30
+
+        if clip_mode == "Custom":
+            custom_duration = st.slider(
+                "Duration (seconds)", 1, 178, 30
+            )
+
+        count_mode = st.selectbox(
+            "Number of Shorts",
+            ["Auto", "Custom"]
+        )
+
+        custom_count = 5
+
+        if count_mode == "Custom":
+            custom_count = st.slider(
+                "Maximum Shorts", 1, 20, 5
+            )
+
+    mute_audio = st.checkbox("🔇 Remove all original audio")
+
+    if st.button("🚀 Create Shorts", type="primary"):
+
+        if not video and not video_url.strip():
+            st.error("Please upload a video or enter a URL.")
+            st.stop()
+
+        with tempfile.TemporaryDirectory() as folder:
+
+            try:
+                if video:
+                    ext = os.path.splitext(video.name)[1] or ".mp4"
+                    input_path = os.path.join(folder, "input" + ext)
+
+                    with open(input_path, "wb") as f:
+                        f.write(video.getbuffer())
+                else:
+                    input_path = download_media(
+                        video_url, folder, ["video"]
+                    )
+
+                st.success("Video received!")
+                st.subheader("🎥 Video Preview")
+                st.video(input_path)
+
+                cap = cv2.VideoCapture(input_path)
+                fps = cap.get(cv2.CAP_PROP_FPS) or 25
+                frames = cap.get(cv2.CAP_PROP_FRAME_COUNT)
+                duration = frames / fps if fps else 0
+                cap.release()
+
+                if duration < 1:
+                    st.error("Video could not be read.")
+                    st.stop()
+
+                st.write(
+                    f"Video Duration: {duration / 60:.2f} minutes"
+                )
+
+                st.info("Analyzing video scenes...")
+
+                cap = cv2.VideoCapture(input_path)
+                moments = []
+                previous = None
+                current_time = 0
+                progress = st.progress(0)
+
+                while current_time < duration:
+
+                    cap.set(
+                        cv2.CAP_PROP_POS_MSEC,
+                        current_time * 1000
+                    )
+
+                    ret, frame = cap.read()
+                    if not ret:
+                        break
+
+                    small = cv2.resize(frame, (64, 64))
+                    gray = cv2.cvtColor(
+                        small, cv2.COLOR_BGR2GRAY
+                    )
+
+                    if previous is not None:
+                        difference = cv2.absdiff(
+                            gray, previous
+                        ).mean()
+
+                        if difference > 25:
+                            moments.append(current_time)
+
+                    previous = gray
+                    current_time += 2
+
+                    progress.progress(
+                        min(100, int(current_time / duration * 100))
+                    )
+
+                cap.release()
+
+                selected = []
+
+                for moment in moments:
+                    if (
+                        not selected
+                        or moment - selected[-1] >= 10
+                    ):
+                        selected.append(moment)
+
+                if not selected:
+                    selected = [0]
+
+                if count_mode == "Custom":
+                    selected = selected[:custom_count]
+                else:
+                    selected = selected[:10]
+
+                st.subheader("🎯 Generated Shorts")
+                generated = 0
+
+                for index, start in enumerate(selected):
+
+                    if clip_mode == "Custom":
+                        length = custom_duration
+                    elif index + 1 < len(selected):
+                        gap = selected[index + 1] - start
+                        length = max(20, min(178, gap))
+                    else:
+                        length = 30
+
+                    length = min(length, duration - start)
+
+                    if length < 1:
+                        continue
+
+                    output_path = os.path.join(
+                        folder, f"ABZOL_Short_{index + 1}.mp4"
+                    )
+
+                    command = [
+                        FFMPEG_PATH, "-y",
+                        "-ss", str(start),
+                        "-i", input_path,
+                        "-t", str(length),
+                        "-vf",
+                        "scale=720:1280:force_original_aspect_ratio=decrease,"
+                        "pad=720:1280:(ow-iw)/2:(oh-ih)/2",
+                        "-c:v", "libx264",
+                        "-preset", "ultrafast",
+                        "-pix_fmt", "yuv420p"
+                    ]
+
+                    if mute_audio:
+                        command += ["-an"]
+                    else:
+                        command += [
+                            "-c:a", "aac",
+                            "-b:a", "128k"
+                        ]
+
+                    command += [
+                        "-movflags", "+faststart",
+                        output_path
+                    ]
+
+                    result = subprocess.run(
+                        command,
+                        capture_output=True,
+                        text=True
+                    )
+
+                    if (
+                        result.returncode == 0
+                        and os.path.exists(output_path)
+                        and os.path.getsize(output_path) > 0
+                    ):
+                        generated += 1
+
+                        st.divider()
+                        st.subheader(f"🎬 Clip {generated}")
+                        st.write(f"Start: {start:.1f} seconds")
+                        st.write(f"Duration: {length:.1f} seconds")
+                        st.video(output_path)
+
+                        with open(output_path, "rb") as f:
+                            clip_bytes = f.read()
+
+                        st.download_button(
+                            f"⬇️ Download Clip {generated}",
+                            data=clip_bytes,
+                            file_name=f"ABZOL_Short_{generated}.mp4",
+                            mime="video/mp4",
+                            key=f"short_{generated}"
+                        )
+
+                if generated:
+                    st.success(f"✅ {generated} Shorts created!")
+                else:
+                    st.warning("No Shorts could be created.")
+
+                st.caption(
+                    "Scene-change detection only. "
+                    "This version does not identify viral moments using semantic AI."
+                )
+
+            except Exception as e:
+                st.error("Shorts processing failed.")
+                st.caption(str(e))
+
+
+# =========================================
+# VOICE TO TEXT AND TRANSLATION
+# =========================================
+
+elif app_mode == "🎙️ Voice to Text & Translation":
+
+    st.header("🎙️ Voice to Text AI")
+
+    input_method = st.radio(
+        "Choose Input Method",
+        ["Video / Audio Upload", "Paste Direct Media URL"],
+        horizontal=True
+    )
+
+    uploaded_media = None
+    media_url = ""
+
+    if input_method == "Video / Audio Upload":
+
+        uploaded_media = st.file_uploader(
+            "Upload Video or Audio",
+            type=[
+                "mp4", "mov", "avi", "mkv",
+                "mp3", "wav", "m4a"
+            ],
+            key="voice_upload"
+        )
+
+    else:
+
+        media_url = st.text_input(
+            "Paste Direct Video / Audio URL",
+            placeholder="Paste accessible media-file URL"
+        )
+
+        st.info(
+            "Ordinary YouTube, Facebook and RedNote page links "
+            "cannot be directly transcribed in this version."
+        )
+
+    st.divider()
+
+    source_language = st.selectbox(
+        "Original Voice Language",
+        [
+            "Auto Detect",
+            "Chinese",
+            "Hindi",
+            "English",
+            "Bengali"
+        ]
+    )
+
+    output_language = st.selectbox(
+        "Translate Text Into",
+        [
+            "No Translation",
+            "Hindi",
+            "Bengali",
+            "English"
+        ]
+    )
+
+    language_codes = {
+        "Chinese": "zh",
+        "Hindi": "hi",
+        "English": "en",
+        "Bengali": "bn"
+    }
+
+    translation_codes = {
+        "Hindi": "hi",
+        "Bengali": "bn",
+        "English": "en"
+    }
+
+    if st.button(
+        "🚀 Convert Voice to Text",
+        type="primary",
+        key="convert_voice"
+    ):
+
+        if not uploaded_media and not media_url.strip():
+            st.error("Please upload a file or enter a URL.")
+            st.stop()
+
+        with tempfile.TemporaryDirectory() as folder:
+
+            try:
+                if uploaded_media:
+
+                    ext = os.path.splitext(
+                        uploaded_media.name
+                    )[1] or ".mp4"
+
+                    input_path = os.path.join(
+                        folder, "voice_input" + ext
+                    )
+
+                    with open(input_path, "wb") as f:
+                        f.write(uploaded_media.getbuffer())
+
+                else:
+                    input_path = download_media(
+                        media_url,
+                        folder,
+                        ["video", "audio"]
+                    )
+
+                st.info("Loading Whisper speech recognition model...")
+
+                model = WhisperModel(
+                    "tiny",
+                    device="cpu",
+                    compute_type="int8"
+                )
+
+                selected_language = language_codes.get(
+                    source_language
+                )
+
+                with st.spinner(
+                    "Listening and converting voice to text..."
+                ):
+
+                    segments, info = model.transcribe(
+                        input_path,
+                        language=selected_language,
+                        vad_filter=True,
+                        beam_size=1
+                    )
+
+                    transcript_parts = []
+
+                    for segment in segments:
+                        transcript_parts.append(
+                            segment.text.strip()
+                        )
+
+                    transcript = "\n".join(transcript_parts)
+
+                if not transcript.strip():
+                    st.warning("No speech was detected.")
+                    st.stop()
+
+                st.success("Voice converted to text!")
+
+                st.write(
+                    "**Detected Language:**",
+                    info.language
+                )
+
+                st.subheader("📝 Original Transcript")
+
+                st.text_area(
+                    "Recognized Voice",
+                    transcript,
+                    height=250
+                )
+
+                st.download_button(
+                    "⬇️ Download Original Text",
+                    data=transcript,
+                    file_name="ABZOL_transcript.txt",
+                    mime="text/plain"
+                )
+
+                if output_language != "No Translation":
+
+                    st.subheader("🌍 Translation")
+
+                    with st.spinner("Translating text..."):
+                        translated = translate_text(
+                            transcript,
+                            translation_codes[output_language]
+                        )
+
+                    st.text_area(
+                        "Translated Text",
+                        translated,
+                        height=250
+                    )
+
+                    st.download_button(
+                        "⬇️ Download Translation",
+                        data=translated,
+                        file_name="ABZOL_translation.txt",
+                        mime="text/plain"
+                    )
+
+            except Exception as e:
+                st.error(
+                    "Voice processing failed. Try a smaller or clearer file."
+                )
+                st.caption(str(e))
+
+
+st.divider()
+st.caption("ABZOL CLIP AI | Shorts Creator + Voice to Text")
+                
