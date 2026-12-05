@@ -25,6 +25,11 @@ video = st.file_uploader(
     "Choose your video",
     type=["mp4", "mov", "avi", "mkv"]
 )
+
+import re
+import requests
+from urllib.parse import urlparse
+
 st.subheader("🔗 Paste Video URL")
 
 video_url = st.text_input(
@@ -32,11 +37,74 @@ video_url = st.text_input(
     placeholder="Paste YouTube / Facebook / Douyin / RedNote URL"
 )
 
-if st.button("Fetch Video"):
-    if video_url.strip():
-        st.info("Checking video URL...")
+if st.button("🔍 Check Video URL"):
+
+    if not video_url.strip():
+        st.warning("⚠️ Please paste a video URL.")
+
     else:
-        st.warning("Please paste a video URL.")
+        try:
+            parsed = urlparse(video_url.strip())
+            host = (parsed.hostname or "").lower()
+
+            allowed_domains = [
+                "youtube.com",
+                "www.youtube.com",
+                "youtu.be",
+                "m.youtube.com",
+                "facebook.com",
+                "www.facebook.com",
+                "fb.watch",
+                "douyin.com",
+                "www.douyin.com",
+                "xiaohongshu.com",
+                "www.xiaohongshu.com",
+                "xhslink.com"
+            ]
+
+            valid_domain = any(
+                host == domain or host.endswith("." + domain)
+                for domain in allowed_domains
+            )
+
+            if parsed.scheme not in ["http", "https"] or not valid_domain:
+                st.error("❌ This Link Is Not Supported")
+
+            elif host in [
+                "youtube.com", "www.youtube.com",
+                "m.youtube.com", "youtu.be"
+            ]:
+                video_id = None
+
+                if host == "youtu.be":
+                    video_id = parsed.path.strip("/")
+                else:
+                    video_id = parsed.query and dict(
+                        item.split("=", 1)
+                        for item in parsed.query.split("&")
+                        if "=" in item
+                    ).get("v")
+
+                if video_id and re.fullmatch(
+                    r"[A-Za-z0-9_-]{11}", video_id
+                ):
+                    st.success("✅ YouTube URL format is valid.")
+                    st.info(
+                        "⚠️ YouTube video access and downloading "
+                        "have not yet been verified."
+                    )
+                else:
+                    st.error("❌ Invalid YouTube video link.")
+
+            else:
+                st.warning(
+                    "⚠️ Link format is supported, but actual video "
+                    "access is not verified yet."
+                )
+
+        except Exception:
+            st.error("❌ Could not check this URL.")
+                
 if video:
 
     st.progress(100, text="Upload completed: 100%")
