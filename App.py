@@ -18,6 +18,7 @@ st.set_page_config(
 
 FFMPEG_PATH = imageio_ffmpeg.get_ffmpeg_exe()
 MAX_SIZE = 2000 * 1024 * 1024
+max_upload_size=2000
 st.title("🎬 ABZOL CLIP AI")
 st.caption("Video Shorts Creator | Voice to Text | Translator")
 st.divider()
