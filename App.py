@@ -16,8 +16,8 @@ layout="wide"
 )
 
 FFMPEG_PATH = imageio_ffmpeg.get_ffmpeg_exe()
-MAX_SIZE = 1000 * 1024 * 1024
-"File exceeds 1000 MB limit."
+MAX_SIZE = 900 * 1024 * 1024
+
 st.title("🎬 ABZOL CLIP AI")
 st.caption("Video Shorts Creator | Voice to Text | Translator")
 st.divider()
@@ -579,3 +579,4 @@ with tempfile.TemporaryDirectory() as folder:
 
 st.divider()
 st.caption("ABZOL CLIP AI | Shorts Creator + Voice to Text")
+Is code ko edit karke do sirf mb wali ko bara do 1000mb bana do
