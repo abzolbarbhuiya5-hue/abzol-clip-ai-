@@ -5,11 +5,9 @@ import re
 import cv2
 import tempfile
 import subprocess
-import requests
 import zipfile
 import imageio_ffmpeg
 
-from urllib.parse import urlparse
 from faster_whisper import WhisperModel
 from deep_translator import GoogleTranslator
 
@@ -20,7 +18,6 @@ st.set_page_config(
 )
 
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
-MAX_SIZE = 1024 * 1024 * 1024
 
 st.markdown("""
 <style>
@@ -28,21 +25,20 @@ st.markdown("""
     background: #10111a;
     color: white;
 }
-.main-title {
+.title {
     text-align: center;
     font-size: 42px;
     font-weight: 900;
-    color: #8b7cff;
+    color: #967cff;
 }
-.sub-title {
+.subtitle {
     text-align: center;
-    color: #bbbbcc;
+    color: #aaaabb;
 }
 div.stButton > button {
     background: #7657ff;
     color: white;
     border-radius: 12px;
-    border: none;
     font-weight: bold;
     width: 100%;
 }
@@ -50,151 +46,83 @@ div.stButton > button {
 """, unsafe_allow_html=True)
 
 st.markdown(
-    '<div class="main-title">🎬 CLIPMASTER AI</div>',
+    '<div class="title">🎬 CLIPMASTER AI</div>',
     unsafe_allow_html=True
 )
 st.markdown(
-    '<div class="sub-title">AI Long Video to Shorts Creator</div>',
+    '<div class="subtitle">AI Long Video to Shorts Creator</div>',
     unsafe_allow_html=True
 )
 
 st.divider()
 
-st.subheader("📹 Select Your Video")
+st.subheader("📁 Upload Your Video")
 
-input_type = st.radio(
-    "Video source",
-    ["Upload Video", "Authorized Direct Video URL", "YouTube URL"]
+st.info(
+    "Upload your own video or a video you have permission to edit. "
+    "For YouTube videos, export your own original video through "
+    "YouTube Studio first."
 )
 
-video_file = None
-video_path = None
-temp_dir = tempfile.mkdtemp()
+uploaded_file = st.file_uploader(
+    "Choose video",
+    type=["mp4", "mov", "avi", "mkv"]
+)
 
-if input_type == "Upload Video":
-    video_file = st.file_uploader(
-        "Upload your video",
-        type=["mp4", "mov", "avi", "mkv"]
-    )
-
-    if video_file:
-        if video_file.size > MAX_SIZE:
-            st.error("Maximum upload size is 1024 MB.")
-            st.stop()
-
-        video_path = os.path.join(temp_dir, "input.mp4")
-
-        with open(video_path, "wb") as f:
-            f.write(video_file.getbuffer())
-
-elif input_type == "Authorized Direct Video URL":
-    media_url = st.text_input(
-        "Paste authorized direct video URL",
-        placeholder="https://example.com/video.mp4"
-    )
-
-    if st.button("Load Video"):
-        try:
-            with requests.get(
-                media_url,
-                stream=True,
-                timeout=(15, 60)
-            ) as response:
-
-                response.raise_for_status()
-
-                content_type = response.headers.get(
-                    "Content-Type", ""
-                ).lower()
-
-                if not content_type.startswith("video/"):
-                    st.error("This is not a direct video URL.")
-                    st.stop()
-
-                length = int(
-                    response.headers.get("Content-Length", 0)
-                )
-
-                if length > MAX_SIZE:
-                    st.error("Video exceeds 1024 MB.")
-                    st.stop()
-
-                video_path = os.path.join(
-                    temp_dir, "input.mp4"
-                )
-
-                total = 0
-
-                progress = st.progress(0)
-
-                with open(video_path, "wb") as f:
-                    for chunk in response.iter_content(1024 * 1024):
-                        if chunk:
-                            total += len(chunk)
-
-                            if total > MAX_SIZE:
-                                raise ValueError(
-                                    "Video exceeds 1024 MB."
-                                )
-
-                            f.write(chunk)
-
-                            if length:
-                                progress.progress(
-                                    min(total / length, 1.0)
-                                )
-
-                st.session_state["video_path"] = video_path
-                st.success("Video loaded successfully!")
-
-        except Exception as e:
-            st.error(f"Download failed: {e}")
-
-    video_path = st.session_state.get("video_path")
-
-else:
-    youtube_url = st.text_input(
-        "Paste your YouTube video URL",
-        placeholder="https://www.youtube.com/watch?v=..."
-    )
-
-    st.info(
-        "For your own YouTube videos, export the original video "
-        "through YouTube Studio and upload it using Upload Video. "
-        "This app does not download YouTube watch pages."
-    )
+if uploaded_file:
+    size_mb = uploaded_file.size / (1024 * 1024)
+    st.success(f"Video selected: {uploaded_file.name}")
+    st.caption(f"File size: {size_mb:.2f} MB")
 
 st.divider()
 
 st.subheader("⚙️ Shorts Settings")
 
-col1, col2 = st.columns(2)
+mode = st.radio(
+    "Choose your mode",
+    ["AUTO MODE", "MANUAL MODE"],
+    horizontal=True
+)
 
-with col1:
-    max_shorts = st.slider(
-        "Maximum Shorts",
-        1, 20, 5
+if mode == "AUTO MODE":
+    st.success("AUTO MODE is ON")
+
+    st.write(
+        "AI will automatically choose the number and duration "
+        "of Shorts based on your video."
     )
 
-with col2:
-    clip_duration = st.slider(
-        "Maximum Clip Duration (seconds)",
-        10, 178, 30
-    )
+    max_shorts = 10
+    clip_duration = 30
+
+else:
+    st.info("MANUAL MODE is ON")
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        max_shorts = st.slider(
+            "Number of Shorts",
+            min_value=1,
+            max_value=20,
+            value=5
+        )
+
+    with col2:
+        clip_duration = st.slider(
+            "Maximum Short Duration (seconds)",
+            min_value=10,
+            max_value=178,
+            value=30
+        )
 
 language = st.selectbox(
     "Caption Language",
     ["English", "Hindi", "Bengali"]
 )
 
-language_codes = {
-    "English": "en",
-    "Hindi": "hi",
-    "Bengali": "bn"
-}
-
 captions_on = st.checkbox(
-    "Enable Automatic Captions",
+    "Automatic Captions",
     value=True
 )
 
@@ -202,7 +130,7 @@ st.divider()
 
 
 @st.cache_resource
-def load_whisper():
+def load_model():
     return WhisperModel(
         "small",
         device="cpu",
@@ -210,80 +138,81 @@ def load_whisper():
     )
 
 
-def get_video_duration(path):
-    command = [
-        FFMPEG,
-        "-i", path,
-        "-f", "null",
-        "-"
-    ]
-
+def get_duration(path):
     result = subprocess.run(
-        command,
+        [FFMPEG, "-i", path, "-f", "null", "-"],
         capture_output=True,
         text=True
     )
 
-    text = result.stderr
-
     match = re.search(
         r"Duration: (\d+):(\d+):(\d+)\.(\d+)",
-        text
+        result.stderr
     )
 
     if not match:
         raise ValueError("Could not read video duration.")
 
-    h, m, s, ms = map(int, match.groups())
+    h, m, s, cs = map(int, match.groups())
 
-    return h * 3600 + m * 60 + s + ms / 100
-
-
-def timestamp(seconds):
-    milliseconds = int(seconds * 1000)
-
-    hours = milliseconds // 3600000
-    milliseconds %= 3600000
-
-    minutes = milliseconds // 60000
-    milliseconds %= 60000
-
-    secs = milliseconds // 1000
-    milliseconds %= 1000
-
-    return (
-        f"{hours:02}:"
-        f"{minutes:02}:"
-        f"{secs:02},"
-        f"{milliseconds:03}"
-    )
+    return h * 3600 + m * 60 + s + cs / 100
 
 
-def make_highlights(segments, duration, clip_length, limit):
+def time_srt(seconds):
+    ms = int(seconds * 1000)
+
+    h = ms // 3600000
+    ms %= 3600000
+
+    m = ms // 60000
+    ms %= 60000
+
+    s = ms // 1000
+    ms %= 1000
+
+    ms %= 1000
+
+    return f"{h:02}:{m:02}:{s:02},{ms:03}"
+
+
+def translate(text, target):
+    try:
+        return GoogleTranslator(
+            source="auto",
+            target=target
+        ).translate(text)
+    except Exception:
+        return text
+
+
+def choose_highlights(segments, duration, clip_length, limit):
     candidates = []
 
-    for segment in segments:
-        start = max(
-            0,
-            segment.start - clip_length * 0.35
-        )
+    keywords = [
+        "love", "sorry", "wow", "why", "but",
+        "amazing", "happy", "sad", "really",
+        "because", "important", "beautiful"
+    ]
 
-        end = min(
-            duration,
-            start + clip_length
-        )
-
-        if end - start < 5:
-            continue
-
-        text = segment.text.strip()
+    for seg in segments:
+        text = seg.text.strip()
 
         if not text:
             continue
 
+        center = (seg.start + seg.end) / 2
+
+        start = max(0, center - clip_length / 2)
+        end = min(duration, start + clip_length)
+
+        if end - start < 5:
+            continue
+
+        words = text.lower().split()
+
         score = (
-            min(len(text.split()), 40)
-            + (end - start) * 0.2
+            min(len(words), 35)
+            + sum(3 for word in keywords if word in words)
         )
 
         candidates.append({
@@ -300,15 +229,11 @@ def make_highlights(segments, duration, clip_length, limit):
     selected = []
 
     for item in candidates:
-        overlap = False
-
-        for old in selected:
-            if (
-                item["start"] < old["end"]
-                and item["end"] > old["start"]
-            ):
-                overlap = True
-                break
+        overlap = any(
+            item["start"] < old["end"]
+            and item["end"] > old["start"]
+            for old in selected
+        )
 
         if not overlap:
             selected.append(item)
@@ -322,14 +247,32 @@ def make_highlights(segments, duration, clip_length, limit):
     )
 
 
-def translate_text(text, target):
-    try:
-        return GoogleTranslator(
-            source="auto",
-            target=target
-        ).translate(text)
-    except Exception:
-        return text
+def make_srt(segments, start, end, target, path):
+    count = 1
+
+    with open(path, "w", encoding="utf-8") as f:
+
+        for seg in segments:
+
+            if seg.end <= start or seg.start >= end:
+                continue
+
+            local_start = max(0, seg.start - start)
+            local_end = min(end - start, seg.end - start)
+
+            text = seg.text.strip()
+
+            if target != "en":
+                text = translate(text, target)
+
+            f.write(
+                f"{count}\n"
+                f"{time_srt(local_start)} --> "
+                f"{time_srt(local_end)}\n"
+                f"{text}\n\n"
+            )
+
+            count += 1
 
 
 def create_clip(
@@ -337,62 +280,40 @@ def create_clip(
     output,
     start,
     end,
-    captions,
-    clip_number
+    segments,
+    number,
+    target,
+    add_captions,
+    folder
 ):
     duration = end - start
 
-    srt_path = os.path.join(
-        temp_dir,
-        f"captions_{clip_number}.srt"
-    )
-
-    with open(
-        srt_path,
-        "w",
-        encoding="utf-8"
-    ) as f:
-
-        counter = 1
-
-        for seg in captions:
-            if seg.end <= start or seg.start >= end:
-                continue
-
-            local_start = max(
-                0,
-                seg.start - start
-            )
-
-            local_end = min(
-                duration,
-                seg.end - start
-            )
-
-            text = seg.text.strip()
-
-            if language != "English":
-                text = translate_text(
-                    text,
-                    language_codes[language]
-                )
-
-            f.write(
-                f"{counter}\n"
-                f"{timestamp(local_start)} --> "
-                f"{timestamp(local_end)}\n"
-                f"{text}\n\n"
-            )
-
-            counter += 1
-
     filters = (
-        "scale=1080:1920:force_original_aspect_ratio=increase,"
+        "scale=1080:1920:"
+        "force_original_aspect_ratio=increase,"
         "crop=1080:1920"
     )
 
-    if captions_on:
-        escaped = srt_path.replace("\\", "/").replace(":", r"\:")
+    if add_captions:
+        srt = os.path.join(
+            folder,
+            f"caption_{number}.srt"
+        )
+
+        make_srt(
+            segments,
+            start,
+            end,
+            target,
+            srt
+        )
+
+        escaped = (
+            srt.replace("\\", "/")
+            .replace(":", r"\:")
+            .replace("'", r"\'")
+        )
+
         filters += (
             f",subtitles='{escaped}':"
             "force_style='FontSize=20,"
@@ -429,27 +350,75 @@ if st.button(
     type="primary"
 ):
 
-    if not video_path or not os.path.exists(video_path):
+    if not uploaded_file:
         st.error("Please upload a video first.")
 
     else:
+
+        folder = tempfile.mkdtemp()
+
+        video_path = os.path.join(
+            folder,
+            "input_video.mp4"
+        )
+
         try:
-            with st.spinner(
-                "Loading AI transcription model..."
-            ):
-                model = load_whisper()
+            status = st.empty()
+            upload_progress = st.progress(0)
+
+            status.write("Saving uploaded video...")
+
+            data = uploaded_file.getbuffer()
+            total = len(data)
+            chunk_size = 1024 * 1024
+
+            written = 0
+
+            with open(video_path, "wb") as f:
+                for position in range(0, total, chunk_size):
+                    chunk = data[
+                        position:position + chunk_size
+                    ]
+
+                    f.write(chunk)
+                    written += len(chunk)
+
+                    upload_progress.progress(
+                        min(written / total, 1.0)
+                    )
+
+            status.success("Video ready for processing!")
 
             progress = st.progress(0)
 
-            status = st.empty()
+            status.write("Reading video duration...")
 
-            status.write("Analyzing video and audio...")
+            duration = get_duration(video_path)
 
-            duration = get_video_duration(video_path)
+            if mode == "AUTO MODE":
+                clip_duration = (
+                    45 if duration > 1800 else 30
+                )
+
+                max_shorts = min(
+                    10,
+                    max(1, int(duration / 120))
+                )
+
+                st.write(
+                    f"AI settings: {max_shorts} Shorts, "
+                    f"up to {clip_duration} seconds each."
+                )
+
+            progress.progress(5)
+
+            status.write("Loading AI speech recognition...")
+
+            model = load_model()
 
             progress.progress(10)
 
-            status.write("AI is detecting spoken highlights...")
+            status.write("Transcribing video...")
 
             segments, info = model.transcribe(
                 video_path,
@@ -461,15 +430,16 @@ if st.button(
 
             if not segments:
                 st.error(
-                    "No clear speech detected in this video."
+                    "No clear speech detected. "
+                    "Try a video with spoken audio."
                 )
                 st.stop()
 
             progress.progress(45)
 
-            status.write("Selecting highlight moments...")
+            status.write("Finding highlight moments...")
 
-            highlights = make_highlights(
+            highlights = choose_highlights(
                 segments,
                 duration,
                 clip_duration,
@@ -477,11 +447,11 @@ if st.button(
             )
 
             if not highlights:
-                st.error("No suitable highlights found.")
+                st.error("No suitable clips found.")
                 st.stop()
 
             output_folder = os.path.join(
-                temp_dir,
+                folder,
                 "shorts"
             )
 
@@ -490,40 +460,53 @@ if st.button(
                 exist_ok=True
             )
 
-            completed = []
+            target = {
+                "English": "en",
+                "Hindi": "hi",
+                "Bengali": "bn"
+            }[language]
 
-            for index, clip in enumerate(highlights):
+            clips = []
+
+            for i, item in enumerate(highlights):
 
                 status.write(
-                    f"Creating Short {index + 1} "
+                    f"Creating Short {i + 1} "
                     f"of {len(highlights)}..."
                 )
 
                 output = os.path.join(
                     output_folder,
-                    f"ClipMaster_Short_{index + 1}.mp4"
+                    f"CLIPMASTER_SHORT_{i + 1}.mp4"
                 )
 
                 create_clip(
                     video_path,
                     output,
-                    clip["start"],
-                    clip["end"],
+                    item["start"],
+                    item["end"],
                     segments,
-                    index + 1
+                    i + 1,
+                    target,
+                    captions_on,
+                    folder
                 )
 
-                completed.append(output)
+                with open(output, "rb") as f:
+                    clips.append({
+                        "name": f"CLIPMASTER_SHORT_{i + 1}.mp4",
+                        "data": f.read()
+                    })
 
                 progress.progress(
                     45 + int(
-                        50 * (index + 1) / len(highlights)
+                        50 * (i + 1) / len(highlights)
                     )
                 )
 
             zip_path = os.path.join(
-                temp_dir,
-                "CLIPMASTER_AI_SHORTS.zip"
+                folder,
+                "CLIPMASTER_ALL_SHORTS.zip"
             )
 
             with zipfile.ZipFile(
@@ -532,63 +515,57 @@ if st.button(
                 zipfile.ZIP_DEFLATED
             ) as archive:
 
-                for file in completed:
-                    archive.write(
-                        file,
-                        os.path.basename(file)
+                for clip in clips:
+                    archive.writestr(
+                        clip["name"],
+                        clip["data"]
                     )
+
+            with open(zip_path, "rb") as f:
+                zip_data = f.read()
+
+            st.session_state["clips"] = clips
+            st.session_state["zip_data"] = zip_data
 
             progress.progress(100)
 
             status.success(
-                "Your Shorts are ready!"
+                f"Completed! {len(clips)} Shorts created."
             )
-
-            st.session_state["completed"] = completed
-            st.session_state["zip_path"] = zip_path
 
         except Exception as e:
-            st.error(
-                f"Processing failed: {e}"
-            )
+            st.error(f"Processing failed: {e}")
 
 
-if "completed" in st.session_state:
+if "clips" in st.session_state:
 
     st.divider()
 
-    st.subheader("🎉 Your Generated Shorts")
+    st.subheader("🎉 Your Shorts Are Ready!")
 
-    for index, clip in enumerate(
-        st.session_state["completed"]
-    ):
+    for clip in st.session_state["clips"]:
 
-        st.video(clip)
+        st.write(clip["name"])
 
-        with open(clip, "rb") as f:
-            st.download_button(
-                f"Download Short {index + 1}",
-                data=f.read(),
-                file_name=f"CLIPMASTER_SHORT_{index + 1}.mp4",
-                mime="video/mp4",
-                key=f"download_{index}"
-            )
-
-    with open(
-        st.session_state["zip_path"],
-        "rb"
-    ) as f:
+        st.video(clip["data"])
 
         st.download_button(
-            "📦 DOWNLOAD ALL SHORTS (ZIP)",
-            data=f.read(),
-            file_name="CLIPMASTER_AI_SHORTS.zip",
-            mime="application/zip"
+            "⬇️ Download Short",
+            data=clip["data"],
+            file_name=clip["name"],
+            mime="video/mp4",
+            key=clip["name"]
         )
+
+    st.download_button(
+        "📦 DOWNLOAD ALL SHORTS",
+        data=st.session_state["zip_data"],
+        file_name="CLIPMASTER_ALL_SHORTS.zip",
+        mime="application/zip"
+    )
 
 st.divider()
 
 st.caption(
-    "CLIPMASTER AI | Version 1.0 | "
-    "AI Video Shorts Creator"
+    "CLIPMASTER AI | Version 2.0"
 )
