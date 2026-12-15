@@ -97,7 +97,7 @@ function uploadVideo() {
 
     const xhr = new XMLHttpRequest();
 
-    xhr.open("POST", "/upload", true);
+    xhr.open("POST", "https://YOUR-RENDER-URL.onrender.com/upload", true);
 
     xhr.upload.onprogress = function(event) {
 
