@@ -4,3 +4,7 @@ opencv-python-headless
 imageio-ffmpeg
 faster-whisper
 deep-translator
+fastapi
+uvicorn
+python-multipart
+requests
